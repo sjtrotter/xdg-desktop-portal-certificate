@@ -14,4 +14,17 @@ typedef struct
 CertificateGtkView* certificate_gtk_view_decode(GVariant* dict);
 void certificate_gtk_view_free(CertificateGtkView* view);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(CertificateGtkView, certificate_gtk_view_free)
+
+typedef struct
+{
+	XccPinView view;
+	guint64 warning_id;
+	guint32 code;
+	const char* message;
+	GPtrArray* text;
+} CertificateGtkPinView;
+
+CertificateGtkPinView* certificate_gtk_pin_view_decode(GVariant* dict, const char* parent);
+void certificate_gtk_pin_view_free(CertificateGtkPinView* view);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(CertificateGtkPinView, certificate_gtk_pin_view_free)
 #endif

@@ -420,7 +420,7 @@ static void handle_prompt_opened(PinPrompt* prompt, GAsyncResult* result)
 	/* Protected authentication shows no password field and still requires confirmation on FINAL_TRY. */
 	if (ui->view.protected_path)
 	{
-		if (!ui->view.final_try)
+		if (!ui->view.final_try && !certificate_pin_prompt_confirming(prompt))
 		{
 			ui->passive_confirm = TRUE;
 			gcr_prompt_confirm_async(ui->gcr, NULL, on_confirmed,

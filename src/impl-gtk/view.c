@@ -64,7 +64,7 @@ static const Field candidate_fields[] = {
 #undef ROW
 #undef FIELD
 
-static gboolean decode_fields(CertificateGtkView* owned, GVariant* dict, gpointer target,
+static gboolean decode_fields(GPtrArray* text_storage, GVariant* dict, gpointer target,
 							  const Field* fields, gsize n_fields)
 {
 	for (gsize i = 0; i < n_fields; i++)
@@ -85,7 +85,7 @@ static gboolean decode_fields(CertificateGtkView* owned, GVariant* dict, gpointe
 							 ? g_utf8_substring(text, 0, field->cap)
 							 : g_strdup(text);
 
-			g_ptr_array_add(owned->text, copy);
+			g_ptr_array_add(text_storage, copy);
 			*(const char**)out = copy;
 			break;
 		}
@@ -114,7 +114,8 @@ CertificateGtkView* certificate_gtk_view_decode(GVariant* dict)
 	owned->text = g_ptr_array_new_with_free_func(g_free);
 	owned->view.struct_size = sizeof(owned->view);
 	owned->view.abi_version = XCC_ABI_VERSION;
-	if (!decode_fields(owned, dict, &owned->view, chooser_fields, G_N_ELEMENTS(chooser_fields)))
+	if (!decode_fields(owned->text, dict, &owned->view, chooser_fields,
+					   G_N_ELEMENTS(chooser_fields)))
 		return NULL;
 	/* The wire uses empty strings for absent optional display fields. */
 	if (*owned->view.untrusted_reason == '\0')
@@ -137,7 +138,8 @@ CertificateGtkView* certificate_gtk_view_decode(GVariant* dict)
 
 		row->struct_size = sizeof(*row);
 		row->abi_version = XCC_ABI_VERSION;
-		if (!decode_fields(owned, entry, row, candidate_fields, G_N_ELEMENTS(candidate_fields)))
+		if (!decode_fields(owned->text, entry, row, candidate_fields,
+						   G_N_ELEMENTS(candidate_fields)))
 			return NULL;
 	}
 	return g_steal_pointer(&owned);
@@ -149,5 +151,58 @@ void certificate_gtk_view_free(CertificateGtkView* owned)
 		return;
 	g_clear_pointer(&owned->text, g_ptr_array_unref);
 	g_free(owned->candidates);
+	g_free(owned);
+}
+
+#define PIN(member, signature, cap) {#member, signature, G_STRUCT_OFFSET(XccPinView, member), cap}
+static const Field pin_fields[] = {
+	PIN(token_label, "s", CERTIFICATE_DISPLAY_MAX_TOKEN_LABEL),
+	PIN(reader, "s", CERTIFICATE_DISPLAY_MAX_READER),
+	PIN(caller_display, "s", CERTIFICATE_DISPLAY_MAX_APP_NAME),
+	PIN(purpose_display, "s", CERTIFICATE_DISPLAY_MAX_PURPOSE),
+	PIN(context_specific, "b", 0),
+	PIN(protected_path, "b", 0),
+	PIN(busy, "b", 0),
+	PIN(count_low, "b", 0),
+	PIN(final_try, "b", 0),
+	PIN(locked, "b", 0),
+	PIN(status, "s", CERTIFICATE_DISPLAY_MAX_PURPOSE),
+	PIN(status_code, "u", 0),
+	PIN(purpose, "u", 0),
+	PIN(generic_purpose, "b", 0),
+	PIN(display_flags, "u", 0),
+	PIN(session_id, "s", 0),
+	PIN(operation_id, "s", 0),
+};
+#undef PIN
+static const Field warning_fields[] = {
+	{"warning_id", "t", G_STRUCT_OFFSET(CertificateGtkPinView, warning_id), 0},
+	{"code", "u", G_STRUCT_OFFSET(CertificateGtkPinView, code), 0},
+	{"message", "s", G_STRUCT_OFFSET(CertificateGtkPinView, message),
+	 CERTIFICATE_DISPLAY_MAX_PURPOSE},
+};
+
+CertificateGtkPinView* certificate_gtk_pin_view_decode(GVariant* dict, const char* parent)
+{
+	g_autoptr(CertificateGtkPinView) owned = g_new0(CertificateGtkPinView, 1);
+
+	owned->text = g_ptr_array_new_with_free_func(g_free);
+	owned->view.struct_size = sizeof(owned->view);
+	owned->view.abi_version = XCC_ABI_VERSION;
+	if (!decode_fields(owned->text, dict, &owned->view, pin_fields, G_N_ELEMENTS(pin_fields)) ||
+		!decode_fields(owned->text, dict, owned, warning_fields, G_N_ELEMENTS(warning_fields)))
+		return NULL;
+	if (*owned->view.status == '\0' && owned->view.status_code == XCC_PIN_STATUS_NONE)
+		owned->view.status = NULL;
+	owned->view.parent_window = g_strdup(parent);
+	g_ptr_array_add(owned->text, (gpointer)owned->view.parent_window);
+	return g_steal_pointer(&owned);
+}
+
+void certificate_gtk_pin_view_free(CertificateGtkPinView* owned)
+{
+	if (owned == NULL)
+		return;
+	g_clear_pointer(&owned->text, g_ptr_array_unref);
 	g_free(owned);
 }

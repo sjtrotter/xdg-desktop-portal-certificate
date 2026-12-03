@@ -18,3 +18,14 @@ gboolean certificate_pin_prompt_waiting(PinPrompt* prompt)
 {
 	return prompt->busy || prompt->login_in_flight;
 }
+
+const char* certificate_pin_prompt_warning_text(PinPrompt* prompt, const char* message)
+{
+	return prompt->protected_path ? "Continue to enter the PIN on the reader, or Cancel." : message;
+}
+
+gboolean certificate_pin_prompt_confirming(PinPrompt* prompt)
+{
+	/* The legacy provider opens before the core issues its warning. */
+	return FALSE;
+}

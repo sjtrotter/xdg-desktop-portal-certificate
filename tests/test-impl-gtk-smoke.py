@@ -24,6 +24,11 @@ try:
     subprocess.run([sys.executable, sys.argv[1], '--impl', sys.argv[2], '--smoke', '--expired',
                     '--fallback-subject'], env=env, check=True, timeout=25)
     subprocess.run([sys.argv[3], '-p', '/impl-gtk/real-gtk'], env=env, check=True, timeout=15)
+    if env.get('XDOTOOL'):
+        subprocess.run([sys.executable, sys.argv[1], '--impl', sys.argv[2], '--smoke', '--pin'],
+                       env=env, check=True, timeout=25)
+    else:
+        print('XDOTOOL is not set; typed-PIN smoke skipped')
 finally:
     os.close(read_fd)
     server.terminate()

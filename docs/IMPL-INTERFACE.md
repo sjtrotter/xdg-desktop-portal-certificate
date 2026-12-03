@@ -16,10 +16,10 @@ path by the impl's `version` property.
 
 `xdg-desktop-portal-certificate-gtk` owns
 `org.freedesktop.impl.portal.desktop.certificate.gtk` at the same object path.
-It serves `ChooseCertificate`, `UpdateChooser`, `UpdateDialog`, `CloseDialog` and
-`GetCapabilities`. `RequestPin`, `ShowPinPad` and `ConfirmFinalTry` have their final
-signatures but return response 2 with `reason=unsupported` for now. A live chooser
-cannot be reused for a PIN method (`invalid_request`). The generated skeleton answers
+It serves `ChooseCertificate`, `UpdateChooser`, `RequestPin`, `ShowPinPad`,
+`ConfirmFinalTry`, `UpdateDialog`, `CloseDialog` and `GetCapabilities`. A live
+chooser, typed-PIN window or PIN-pad window cannot be reused as a different kind
+(`invalid_request`). The generated skeleton answers
 unserved methods with `org.freedesktop.DBus.Error.UnknownMethod`.
 
 Every served method, including Request.Close, rejects cached owner mismatches and
@@ -30,9 +30,53 @@ choice; its Request exists only while a call is pending.
 
 The GTK executable links the existing chooser, GTK PIN and optional Gcr system PIN
 providers through its own backing, with no card state or core workers. Only the
-secret-storage and display-formatting leaves are reused from the core. PIN methods
-return unsupported before creating any PIN handles. Hardening and colour
-scheme handling are shared with the service.
+secret-storage and display-formatting leaves are reused from the core. Hardening
+and colour scheme handling are shared with the service.
+
+`RequestPin` requires `protected_path=false`; `ShowPinPad` requires it true.
+Views decode each known handler Sign key with its declared type, ignore unknown
+keys, and cap display strings at the core's display limits. Labels use plain text.
+`parent_window` comes only from the method argument. Retry flags, final try,
+lockout and attempt policy remain with the service. Empty input renders `required`;
+oversized or NUL-containing input renders `too_long`, with the existing text and no
+method reply. GTK and Gcr share this validation through the impl's backing.
+
+On submission `RequestPin` returns only `pin` (`h`, index 0), with exactly one fd
+in the reply list. `src/impl-gtk/pin-fd.c` consumes and wipes the impl secret.
+Secretmem uses `ftruncate` to the exact length, shared mapping, copy and unmap,
+without `write`. ENOSYS or EPERM falls back to a CLOEXEC memfd written in a loop
+and sealed with SHRINK, GROW and SEAL, without WRITE. Creating, sizing, mapping,
+writing or sealing failure closes all resources and returns response 2,
+`reason=pin_transport`; the window remains available for another RequestPin.
+The impl closes its fd after adding it to the reply. PIN bytes never enter a
+GVariant, message body or diagnostic. The frontend receives a readable fd, so
+ownership of `org.freedesktop.portal.Desktop` now grants access to the PIN itself.
+Same-UID attackers remain outside the threat model; reopening through `/proc`
+and fd delivery to bus monitors remain unverified, as in the relay design.
+
+The typed window stays busy after submission. A retry RequestPin reuses it through
+`pin_update`; UpdateDialog renders busy and status changes. Gcr keeps a single
+password round pending at a time and rearms it on a retry, using the existing
+system provider. ShowPinPad returns success only after provider readiness.
+ConfirmFinalTry sends the view's message through the provider warning path,
+returning 0 on Continue or 1 on cancellation. An unknown dialog first shows the
+PIN-pad window and waits for readiness before warning; a typed window is invalid.
+
+`DialogDismissed(o dialog)` is a version 2 signal emitted only for user dismissal
+of a PIN window with no pending call. It is addressed to the current frontend
+owner's unique name, never broadcast. The frontend cancels the operation, letting
+the core defer cancellation during login and abandon a late success. After the
+signal the impl drops the dialog; updates and closes are ignored. A dismissal
+with a pending call answers 1 and emits nothing. Choosers retain their quiet
+dismissal behavior. CloseDialog, Request.Close and owner loss close the window
+without emitting this signal.
+
+Queued submissions carry the pending call's serial and retain only a secret until
+delivery. Closing a Request or dialog first removes it; a late submission wipes
+its secret without making an fd. Cancellation also invalidates queued success.
+Every completion clears and unexports the Request before releasing its pending
+invocation, so a call ends once. Owner changes close busy windows as well as
+pending ones; no reply or dismissal is sent to a successor.
 
 The installed-binary test checks the executable's direct ELF dependencies and worker
 symbols. A ban on transitive dependencies cannot be met by the required GTK/Gcr stack:
@@ -40,8 +84,11 @@ on this host GTK4 links libcups, which links GnuTLS, and Gcr also links GnuTLS a
 p11-kit. These libraries do not supply card state to the dialog implementation.
 
 For manual testing, run `tools/impl-driver.py --expired --fallback-subject` on a display.
-`--update-after MS` and `--close-after MS` exercise updates and closure. `--smoke`
-updates and closes automatically. The `impl-gtk-smoke` test starts the Xvfb executable
+`--update-after MS` and `--close-after MS` exercise updates and closure. `--pin` runs two typed-PIN rounds, reporting fd size, type and seals; it reveals
+bytes only with `--print-pin`. `--pin-pad` waits for dismissal or terminal input,
+and `--final-try` exercises the reader warning. `--smoke` updates and closes a
+chooser automatically; with `--pin` it uses the `XDOTOOL` executable to enter two
+sample PINs. The `impl-gtk-smoke` test starts the Xvfb executable
 named by `XVFB`; it skips when that variable is absent. `impl-gtk-binary` installs into
 a temporary directory and inspects direct ELF dependencies and symbols.
 

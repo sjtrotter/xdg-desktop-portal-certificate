@@ -60,7 +60,8 @@ if service_enabled
   dialog_dbus_sources = impl_dbus_sources
   impl_dbus_sources += handler_dbus_sources
   certificate_adapter_sources = files('certificate-impl.c', 'request-impl.c', 'session-impl.c',
-                                      'handler-impl.c', 'step-provider.c', 'sign-options.c')
+                                      'handler-impl.c', 'step-provider.c', 'sign-options.c',
+                                      'pin-fd-reader.c')
   certificate_test_sources += certificate_adapter_sources + impl_dbus_sources
 endif
 certificate_core = static_library(
@@ -130,7 +131,8 @@ if service_enabled
     gtk_impl_deps += [gcr_dep.partial_dependency(compile_args: true, includes: true),
                      cc.find_library('gcr-4', dirs: gcr_dep.get_variable(pkgconfig: 'libdir'))]
   endif
-  gtk_impl_sources = files('impl-gtk/dialog-impl.c', 'impl-gtk/view.c', 'impl-gtk/provider.c')
+  gtk_impl_sources = files('impl-gtk/dialog-impl.c', 'impl-gtk/view.c',
+                           'impl-gtk/provider.c', 'impl-gtk/pin-fd.c')
   gtk_impl = static_library('certificate-gtk-impl', gtk_impl_sources + dialog_dbus_sources,
     c_args: certificate_log_args, dependencies: gtk_impl_deps,
     include_directories: config_inc, install: false,
