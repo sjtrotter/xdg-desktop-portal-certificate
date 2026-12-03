@@ -1,11 +1,24 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "dialog-impl.h"
+#include <gio/gunixfdlist.h>
+#include <unistd.h>
+#include "pin-fd.h"
 #include "provider.h"
 #include "view.h"
 #include "../certificate.h"
+#include "../ui/pin-private.h"
 #include "../ui/chooser-provider.h"
 #include "../ui/pin-backends.h"
 #include "xdp-impl-dbus.h"
+
+typedef enum
+{
+	PENDING_NONE,
+	PENDING_CHOOSE,
+	PENDING_PIN,
+	PENDING_PAD,
+	PENDING_CONFIRM
+} PendingKind;
 
 typedef struct
 {
@@ -15,16 +28,32 @@ typedef struct
 	XccUiId id;
 	CertificateChooserProvider provider;
 	CertificateGtkView* view;
+	PinPrompt* pin;
+	gboolean pin_pad;
+	gboolean warning_shown;
+	PendingKind kind;
+	guint64 serial;
 	gboolean shown;
 	GDBusMethodInvocation* pending;
 	XdpImplRequest* request;
 } Dialog;
 
+typedef enum
+{
+	REPLY_CANCEL,
+	REPLY_CHOOSE,
+	REPLY_PIN,
+	REPLY_READY,
+	REPLY_CONFIRM
+} ReplyKind;
+
 typedef struct
 {
 	XccUiId id;
 	guint64 revision, candidate;
-	gboolean choice;
+	ReplyKind kind;
+	guint64 serial;
+	XccSecret* secret;
 	char* reason;
 } Reply;
 
@@ -38,6 +67,7 @@ struct CertificateGtkImpl
 	gboolean stopping;
 	guint watch;
 	XccUiId next_id;
+	guint64 next_serial;
 	GQueue replies;
 	guint reply_source;
 };
@@ -66,10 +96,30 @@ static void clear_request(Dialog* dialog)
 static void finish(Dialog* dialog, guint response, const char* reason)
 {
 	clear_request(dialog);
+	dialog->kind = PENDING_NONE;
+	if (dialog->pin != NULL)
+		certificate_gtk_pin_end(dialog->pin);
 	if (dialog->pending != NULL)
 	{
 		answer(dialog->pending, response, reason);
 		g_clear_object(&dialog->pending);
+	}
+}
+
+static void reply_free(Reply* reply);
+
+static void drop_replies(CertificateGtkImpl* impl, XccUiId id)
+{
+	for (GList* link = impl->replies.head; link != NULL;)
+	{
+		GList* next = link->next;
+		Reply* reply = link->data;
+		if (reply->id == id)
+		{
+			g_queue_delete_link(&impl->replies, link);
+			reply_free(reply);
+		}
+		link = next;
 	}
 }
 
@@ -78,7 +128,10 @@ static void dialog_free(gpointer data)
 	Dialog* dialog = data;
 
 	finish(dialog, 1, NULL);
-	if (dialog->shown && dialog->provider.close != NULL)
+	drop_replies(dialog->impl, dialog->id);
+	if (dialog->pin != NULL)
+		certificate_gtk_pin_close(dialog->pin);
+	else if (dialog->shown && dialog->provider.close != NULL)
 		dialog->provider.close(dialog->provider.user_data, dialog->id);
 	certificate_gtk_view_free(dialog->view);
 	g_free(dialog->owner);
@@ -207,6 +260,30 @@ static gboolean handle_in_use(CertificateGtkImpl* impl, const char* handle)
 	return FALSE;
 }
 
+static gboolean begin_request(Dialog* dialog, GDBusMethodInvocation* invocation,
+		const char* handle, PendingKind kind)
+{
+	g_autoptr(GError) error = NULL;
+
+	dialog->request = xdp_impl_request_skeleton_new();
+	g_signal_connect(dialog->request, "handle-close", G_CALLBACK(request_close), dialog);
+	if (!g_dbus_interface_skeleton_export(G_DBUS_INTERFACE_SKELETON(dialog->request),
+			dialog->impl->connection, handle, &error))
+	{
+		g_clear_object(&dialog->request);
+		answer(invocation, 2, "invalid_request");
+		return FALSE;
+	}
+	dialog->serial = ++dialog->impl->next_serial;
+	dialog->kind = kind;
+	dialog->warning_shown = FALSE;
+	dialog->pending = g_object_ref(invocation);
+	if (dialog->pin != NULL)
+		certificate_gtk_pin_begin(dialog->pin, dialog->serial, kind == PENDING_PIN,
+								  kind == PENDING_CONFIRM);
+	return TRUE;
+}
+
 static void update(Dialog* dialog, CertificateGtkView* view)
 {
 	if (view->view.revision <= dialog->view->view.revision)
@@ -227,7 +304,6 @@ static gboolean choose_certificate(XdpImplExperimentalCertificate1* object,
 {
 	CertificateGtkImpl* impl = data;
 	g_autoptr(CertificateGtkView) view = NULL;
-	g_autoptr(GError) error = NULL;
 	Dialog* dialog;
 	gboolean created = FALSE;
 
@@ -235,7 +311,7 @@ static gboolean choose_certificate(XdpImplExperimentalCertificate1* object,
 		return TRUE;
 	dialog = g_hash_table_lookup(impl->dialogs, path);
 	if ((dialog != NULL &&
-		 (dialog->pending != NULL ||
+		 (dialog->pin != NULL || dialog->pending != NULL ||
 		  g_strcmp0(dialog->owner, g_dbus_method_invocation_get_sender(invocation)) != 0)) ||
 		handle_in_use(impl, handle))
 	{
@@ -270,18 +346,12 @@ static gboolean choose_certificate(XdpImplExperimentalCertificate1* object,
 		g_hash_table_insert(impl->dialogs, dialog->path, dialog);
 		created = TRUE;
 	}
-	dialog->request = xdp_impl_request_skeleton_new();
-	g_signal_connect(dialog->request, "handle-close", G_CALLBACK(request_close), dialog);
-	if (!g_dbus_interface_skeleton_export(G_DBUS_INTERFACE_SKELETON(dialog->request),
-										  impl->connection, handle, &error))
+	if (!begin_request(dialog, invocation, handle, PENDING_CHOOSE))
 	{
-		g_clear_object(&dialog->request);
-		answer(invocation, 2, "invalid_request");
 		if (created)
 			g_hash_table_remove(impl->dialogs, path);
 		return TRUE;
 	}
-	dialog->pending = g_object_ref(invocation);
 	if (created)
 	{
 		dialog->shown = TRUE;
@@ -309,14 +379,30 @@ static gboolean update_dialog(XdpImplExperimentalCertificate1* object,
 	dialog = g_hash_table_lookup(impl->dialogs, path);
 	if (dialog != NULL)
 	{
-		CertificateGtkView* view = certificate_gtk_view_decode(dict);
-		if (view == NULL)
+		if (dialog->pin != NULL)
 		{
-			g_dbus_method_invocation_return_error_literal(
-				invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "Invalid chooser view");
-			return TRUE;
+			g_autoptr(CertificateGtkPinView) view = certificate_gtk_pin_view_decode(dict,
+				certificate_gtk_pin_view(dialog->pin)->view.parent_window);
+			if (view == NULL || view->view.protected_path != dialog->pin_pad ||
+				g_str_equal(g_dbus_method_invocation_get_method_name(invocation), "UpdateChooser"))
+			{
+				g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
+					G_DBUS_ERROR_INVALID_ARGS, "Invalid PIN view");
+				return TRUE;
+			}
+			certificate_gtk_pin_update(dialog->pin, g_steal_pointer(&view));
 		}
-		update(dialog, view);
+		else
+		{
+			CertificateGtkView* view = certificate_gtk_view_decode(dict);
+			if (view == NULL)
+			{
+				g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
+					G_DBUS_ERROR_INVALID_ARGS, "Invalid chooser view");
+				return TRUE;
+			}
+			update(dialog, view);
+		}
 	}
 	g_dbus_method_invocation_return_value(invocation, NULL);
 	return TRUE;
@@ -353,39 +439,109 @@ static gboolean capabilities(XdpImplExperimentalCertificate1* object,
 	return TRUE;
 }
 
-static gboolean unsupported(CertificateGtkImpl* impl, GDBusMethodInvocation* invocation,
-							const char* path)
+static void show_warning(Dialog* dialog)
 {
+	if (dialog->kind == PENDING_CONFIRM && !dialog->warning_shown &&
+		!certificate_pin_prompt_finished(dialog->pin) && certificate_gtk_pin_ready(dialog->pin))
+	{
+		dialog->warning_shown = TRUE;
+		certificate_gtk_pin_warn(dialog->pin);
+	}
+}
+
+static gboolean pin_call(CertificateGtkImpl* impl, GDBusMethodInvocation* invocation,
+		const char* handle, const char* path, const char* parent, GVariant* dict, PendingKind kind)
+{
+	g_autoptr(CertificateGtkPinView) view = NULL;
+	Dialog* dialog;
+	gboolean created = FALSE;
+	gboolean pad = kind != PENDING_PIN;
+
 	if (!authorized(impl, invocation))
 		return TRUE;
-	answer(invocation, 2,
-		   g_hash_table_contains(impl->dialogs, path) ? "invalid_request" : "unsupported");
+	dialog = g_hash_table_lookup(impl->dialogs, path);
+	if ((dialog != NULL && (dialog->pin == NULL || dialog->pin_pad != pad ||
+		dialog->pending != NULL || certificate_pin_prompt_finished(dialog->pin))) ||
+		handle_in_use(impl, handle))
+	{
+		answer(invocation, 2, "invalid_request");
+		return TRUE;
+	}
+	if (kind == PENDING_CONFIRM && dialog != NULL)
+		parent = certificate_gtk_pin_view(dialog->pin)->view.parent_window;
+	view = certificate_gtk_pin_view_decode(dict, parent);
+	if (view == NULL || (kind != PENDING_CONFIRM && view->view.protected_path != pad))
+	{
+		answer(invocation, 2, "invalid_request");
+		return TRUE;
+	}
+	const CertificatePinProvider* provider = certificate_pin_get_provider();
+	if (provider->pin_show == NULL || (kind == PENDING_CONFIRM && provider->warning == NULL) ||
+		(provider->needs_display && !certificate_ui_has_display()))
+	{
+		answer(invocation, 2, "no_display");
+		return TRUE;
+	}
+	if (kind == PENDING_CONFIRM)
+		view->view.protected_path = TRUE;
+	if (dialog == NULL)
+	{
+		dialog = g_new0(Dialog, 1);
+		dialog->impl = impl;
+		dialog->path = g_strdup(path);
+		dialog->owner = g_strdup(g_dbus_method_invocation_get_sender(invocation));
+		dialog->id = ++impl->next_id;
+		dialog->pin_pad = pad;
+		dialog->pin = certificate_gtk_pin_new(impl, dialog->id, provider, g_steal_pointer(&view));
+		g_hash_table_insert(impl->dialogs, dialog->path, dialog);
+		created = TRUE;
+	}
+	if (!begin_request(dialog, invocation, handle, kind))
+	{
+		if (created)
+			g_hash_table_remove(impl->dialogs, path);
+		return TRUE;
+	}
+	if (created)
+	{
+		dialog->shown = TRUE;
+		certificate_gtk_pin_show(dialog->pin);
+	}
+	else
+	{
+		/* Rearm both providers for a new input round even without a status message. */
+		if (kind == PENDING_PIN && view->view.status == NULL)
+			view->view.status = "";
+		certificate_gtk_pin_update(dialog->pin, g_steal_pointer(&view));
+		if (kind == PENDING_PAD && certificate_gtk_pin_ready(dialog->pin))
+			certificate_gtk_impl_pin_ready(impl, dialog->id, dialog->serial);
+		show_warning(dialog);
+	}
 	return TRUE;
 }
 
 static gboolean request_pin(XdpImplExperimentalCertificate1* object,
-							GDBusMethodInvocation* invocation, GUnixFDList* fds, const char* handle,
-							const char* path, const char* app_id, const char* parent,
-							GVariant* view, gpointer data)
+		GDBusMethodInvocation* invocation, GUnixFDList* fds, const char* handle,
+		const char* path, const char* app_id, const char* parent, GVariant* view, gpointer data)
 {
-	return unsupported(data, invocation, path);
+	return pin_call(data, invocation, handle, path, parent, view, PENDING_PIN);
 }
 static gboolean show_pin_pad(XdpImplExperimentalCertificate1* object,
-							 GDBusMethodInvocation* invocation, const char* handle,
-							 const char* path, const char* app_id, const char* parent,
-							 GVariant* view, gpointer data)
+		GDBusMethodInvocation* invocation, const char* handle, const char* path,
+		const char* app_id, const char* parent, GVariant* view, gpointer data)
 {
-	return unsupported(data, invocation, path);
+	return pin_call(data, invocation, handle, path, parent, view, PENDING_PAD);
 }
 static gboolean confirm_final_try(XdpImplExperimentalCertificate1* object,
-								  GDBusMethodInvocation* invocation, const char* handle,
-								  const char* path, GVariant* view, gpointer data)
+		GDBusMethodInvocation* invocation, const char* handle, const char* path,
+		GVariant* view, gpointer data)
 {
-	return unsupported(data, invocation, path);
+	return pin_call(data, invocation, handle, path, "", view, PENDING_CONFIRM);
 }
 
 static void reply_free(Reply* reply)
 {
+	xcc_secret_free(reply->secret);
 	g_free(reply->reason);
 	g_free(reply);
 }
@@ -399,7 +555,7 @@ static gboolean deliver_replies(gpointer data)
 	while ((reply = g_queue_pop_head(&impl->replies)) != NULL)
 	{
 		Dialog* dialog = lookup_id(impl, reply->id);
-		if (dialog != NULL && reply->choice && dialog->pending != NULL &&
+		if (dialog != NULL && reply->kind == REPLY_CHOOSE && dialog->kind == PENDING_CHOOSE &&
 			reply->revision == dialog->view->view.revision)
 		{
 			for (gsize i = 0; i < dialog->view->view.n_candidates; i++)
@@ -412,6 +568,7 @@ static gboolean deliver_replies(gpointer data)
 					g_variant_builder_add(&results, "{sv}", "revision",
 										  g_variant_new_uint64(reply->revision));
 					clear_request(dialog);
+					dialog->kind = PENDING_NONE;
 					g_dbus_method_invocation_return_value(
 						dialog->pending,
 						g_variant_new("(u@a{sv})", 0u, g_variant_builder_end(&results)));
@@ -419,10 +576,56 @@ static gboolean deliver_replies(gpointer data)
 					break;
 				}
 		}
-		else if (dialog != NULL && !reply->choice)
+		else if (dialog != NULL && reply->kind == REPLY_CANCEL)
 		{
+			if (dialog->pin != NULL && dialog->pending == NULL && reply->reason == NULL &&
+				impl->owner != NULL && g_strcmp0(dialog->owner, impl->owner) == 0)
+				g_dbus_connection_emit_signal(impl->connection, dialog->owner,
+					CERTIFICATE_IMPL_OBJECT_PATH, CERTIFICATE_IMPL_INTERFACE, "DialogDismissed",
+					g_variant_new("(o)", dialog->path), NULL);
 			finish(dialog, reply->reason != NULL ? 2 : 1, reply->reason);
 			g_hash_table_remove(impl->dialogs, dialog->path);
+		}
+		else if (dialog != NULL && dialog->pin != NULL && dialog->pending != NULL &&
+			reply->serial == dialog->serial && !certificate_pin_prompt_finished(dialog->pin))
+		{
+			if (reply->kind == REPLY_READY)
+			{
+				if (dialog->kind == PENDING_PAD)
+					finish(dialog, 0, NULL);
+				else
+					show_warning(dialog);
+			}
+			else if (reply->kind == REPLY_CONFIRM && dialog->kind == PENDING_CONFIRM &&
+				dialog->warning_shown)
+			{
+				certificate_gtk_pin_busy(dialog->pin, TRUE);
+				finish(dialog, 0, NULL);
+			}
+			else if (reply->kind == REPLY_PIN && dialog->kind == PENDING_PIN)
+			{
+				int fd = certificate_pin_fd_new(g_steal_pointer(&reply->secret));
+				g_autoptr(GUnixFDList) fds = g_unix_fd_list_new();
+				if (fd < 0 || g_unix_fd_list_append(fds, fd, NULL) != 0)
+				{
+					finish(dialog, 2, "pin_transport");
+					certificate_gtk_pin_busy(dialog->pin, FALSE);
+				}
+				else
+				{
+					GVariantBuilder results;
+					g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
+					g_variant_builder_add(&results, "{sv}", "pin", g_variant_new_handle(0));
+					clear_request(dialog);
+					dialog->kind = PENDING_NONE;
+					certificate_gtk_pin_end(dialog->pin);
+					g_dbus_method_invocation_return_value_with_unix_fd_list(dialog->pending,
+						g_variant_new("(u@a{sv})", 0u, g_variant_builder_end(&results)), fds);
+					g_clear_object(&dialog->pending);
+				}
+				if (fd >= 0)
+					close(fd);
+			}
 		}
 		reply_free(reply);
 	}
@@ -445,13 +648,36 @@ void certificate_gtk_impl_choose(CertificateGtkImpl* impl, XccUiId id, guint64 r
 								 guint64 candidate)
 {
 	Reply* reply = g_new0(Reply, 1);
-	*reply = (Reply){.id = id, .revision = revision, .candidate = candidate, .choice = TRUE};
+	*reply = (Reply){.id = id, .revision = revision, .candidate = candidate, .kind = REPLY_CHOOSE};
 	enqueue(impl, reply);
 }
 void certificate_gtk_impl_cancel(CertificateGtkImpl* impl, XccUiId id, const char* reason)
 {
+	Dialog* dialog = impl != NULL ? lookup_id(impl, id) : NULL;
+	if (dialog != NULL && dialog->pin != NULL)
+		drop_replies(impl, id);
 	Reply* reply = g_new0(Reply, 1);
 	*reply = (Reply){.id = id, .reason = g_strdup(reason)};
+	enqueue(impl, reply);
+}
+
+void certificate_gtk_impl_pin_ready(CertificateGtkImpl* impl, XccUiId id, guint64 serial)
+{
+	Reply* reply = g_new0(Reply, 1);
+	*reply = (Reply){.id = id, .serial = serial, .kind = REPLY_READY};
+	enqueue(impl, reply);
+}
+void certificate_gtk_impl_pin_submit(CertificateGtkImpl* impl, XccUiId id, guint64 serial,
+		XccSecret* secret)
+{
+	Reply* reply = g_new0(Reply, 1);
+	*reply = (Reply){.id = id, .serial = serial, .kind = REPLY_PIN, .secret = secret};
+	enqueue(impl, reply);
+}
+void certificate_gtk_impl_pin_confirm(CertificateGtkImpl* impl, XccUiId id, guint64 serial)
+{
+	Reply* reply = g_new0(Reply, 1);
+	*reply = (Reply){.id = id, .serial = serial, .kind = REPLY_CONFIRM};
 	enqueue(impl, reply);
 }
 

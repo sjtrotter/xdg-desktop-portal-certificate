@@ -314,11 +314,13 @@
         memfd_create(MFD_CLOEXEC | MFD_ALLOW_SEALING), write, and seal with
         F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL, without F_SEAL_WRITE so the
         handler can wipe it. Close the impl's fd after sending the reply.
-        On creation, sizing, mapping or writing failure, unmap and close all
+        On creation, sizing, mapping, writing or sealing failure, unmap and close all
         resources, wipe the input buffer and return response 2 with ``reason``
         (``s``) pin_transport; keep the dialog open without submitting a PIN.
         Other failure reasons are invalid_request, no_display and frontend_gone.
-        The GTK impl does not serve this method yet and returns response 2, unsupported.
+        protected_path must be false. Input length and NUL errors are shown
+        locally with the required or too_long status, without answering the call.
+        After success the window stays busy until a view update or another round.
     -->
     <method name="RequestPin">
       <annotation name="org.gtk.GDBus.C.UnixFD" value="true"/>
@@ -344,8 +346,8 @@
         Version 2. Returns response 0 once the reader instruction dialog is
         shown. No success results. The frontend then notifies the handler that
         the dialog is ready. Failure ``reason`` (``s``) may be invalid_request,
-        no_display or frontend_gone. The GTK impl does not serve this method yet
-        and returns response 2, unsupported.
+        no_display or frontend_gone. protected_path must be true. The window remains
+        open after the reply; subsequent user cancellation emits DialogDismissed.
     -->
     <method name="ShowPinPad">
       <arg type="o" name="handle" direction="in"/>
@@ -367,8 +369,8 @@
 
         Version 2. Response 0 accepts the last attempt, 1 declines; both have
         empty results. Failure ``reason`` (``s``) may be invalid_request,
-        no_display or frontend_gone. The GTK impl does not serve this method yet
-        and returns response 2, unsupported.
+        no_display or frontend_gone. Uses the live PIN-pad window, or shows one first
+        for an unknown dialog. A typed-PIN dialog returns invalid_request.
     -->
     <method name="ConfirmFinalTry">
       <arg type="o" name="handle" direction="in"/>
@@ -397,12 +399,29 @@
         @dialog: Frontend-chosen dialog key
 
         Version 2. Closes the window and answers any pending call with response
-        1 and empty results. Unknown dialogs succeed without action. Dismissing
-        a window with no pending call sends no reply or signal.
+        1 and empty results. Unknown dialogs succeed without action. A user dismissal
+        of a PIN window with no pending call emits DialogDismissed.
     -->
     <method name="CloseDialog">
       <arg type="o" name="dialog" direction="in"/>
     </method>
+
+    <!--
+        DialogDismissed:
+        @dialog: Frontend-chosen key of the dismissed PIN window
+
+        Version 2. Unicast only to the current frontend owner's unique name,
+        never broadcast. Emitted when the user closes or cancels a PIN window
+        with no pending call, including during login after RequestPin or
+        ShowPinPad returned. The frontend cancels the operation; core defers
+        cancellation during login and abandons a late success. The impl drops
+        the dialog after emitting; later updates and closes are ignored.
+        A dismissal with a pending call answers it with response 1 and emits
+        nothing. Chooser dismissal retains its existing quiet behavior.
+    -->
+    <signal name="DialogDismissed">
+      <arg type="o" name="dialog"/>
+    </signal>
 
     <!-- version: 1 card backend; 2 dialog-only implementation. -->
     <property name="version" type="u" access="read"/>

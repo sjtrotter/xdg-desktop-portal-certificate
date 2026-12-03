@@ -380,11 +380,28 @@ if service_enabled
     dependencies: certificate_core_dep, c_args: certificate_log_args, install: false,
   )
   test('impl-service-version', exe, protocol: 'tap', env: test_env, timeout: 30)
-  exe = executable('test-impl-gtk-dbus',
-    ['test-impl-gtk-dbus.c', 'fake-chooser-provider.c'],
-    link_with: gtk_dialogs, dependencies: gtk_impl_dep,
+  pin_fd_wraps = [
+    '-Wl,--wrap=syscall', '-Wl,--wrap=memfd_create', '-Wl,--wrap=ftruncate64',
+    '-Wl,--wrap=mmap64', '-Wl,--wrap=write', '-Wl,--wrap=fcntl64',
+  ]
+  exe = executable('test-pin-fd',
+    ['test-pin-fd.c', 'pin-fd-faults.c', '../src/impl-gtk/pin-fd.c',
+     '../src/pin-fd-reader.c', '../src/core/secret.c'],
+    dependencies: [glib_dep, gio_dep, gio_unix_dep],
+    include_directories: include_directories('../src'),
+    link_args: pin_fd_wraps, c_args: certificate_log_args, install: false,
+  )
+  test('pin-fd', exe, protocol: 'tap', env: test_env)
+  gtk_test_sources = files('test-impl-gtk-dbus.c', 'fake-chooser-provider.c', 'pin-fd-faults.c')
+  gtk_test_deps = [gtk_impl_dep]
+  if gcr_dep.found()
+    gtk_test_sources += pin_prompter
+    gtk_test_deps += gcr_dep
+  endif
+  exe = executable('test-impl-gtk-dbus', gtk_test_sources,
+    link_with: gtk_dialogs, dependencies: gtk_test_deps,
     link_args: ['-Wl,--wrap=g_bus_watch_name_on_connection',
-                '-Wl,--wrap=g_dbus_connection_call_sync'],
+                '-Wl,--wrap=g_dbus_connection_call_sync'] + pin_fd_wraps,
     c_args: certificate_log_args, install: false,
   )
   gtk_dbus_test = exe

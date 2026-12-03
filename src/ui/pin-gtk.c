@@ -21,6 +21,7 @@ typedef struct
 	GtkWidget* entry;
 	GtkWidget* unlock_button;
 	GtkWidget* confirm_button;
+	GtkWidget* buttons;
 	GtkWidget* cancel_button;
 	GtkEventController* keys;
 	GtkWidget* status;
@@ -301,6 +302,7 @@ static void gtk_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinView
 	gtk_box_append(GTK_BOX(content), ui->spinner);
 
 	buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	ui->buttons = buttons;
 	gtk_widget_set_halign(buttons, GTK_ALIGN_END);
 
 	cancel = gtk_button_new_with_mnemonic("_Cancel");
@@ -393,10 +395,16 @@ static void gtk_pin_warning(gpointer user_data, PinPrompt* prompt, const char* m
 {
 	GtkPinPrompt* ui = gtk_pin(prompt);
 
-	/* The retry hint already states the lock; the protected-path status gives only the action. */
-	set_status(prompt, ui->protected_path ? "Continue to enter the PIN on the reader, or Cancel."
-	                                    : message,
-	           FALSE);
+	/* A warning may arrive after the reader notice was first shown. */
+	if (ui->protected_path && ui->confirm_button == NULL)
+	{
+		ui->confirm_button = gtk_button_new_with_mnemonic("_Continue");
+		gtk_widget_add_css_class(ui->confirm_button, "destructive-action");
+		g_signal_connect(ui->confirm_button, "clicked", G_CALLBACK(on_protected_confirm), prompt);
+		gtk_box_append(GTK_BOX(ui->buttons), ui->confirm_button);
+	}
+
+	set_status(prompt, certificate_pin_prompt_warning_text(prompt, message), FALSE);
 	if (ui->protected_path)
 		gtk_widget_grab_focus(ui->cancel_button);
 }
@@ -439,6 +447,7 @@ static void gtk_pin_close(gpointer user_data, PinPrompt* prompt)
 	ui->entry = NULL;
 	ui->unlock_button = NULL;
 	ui->confirm_button = NULL;
+	ui->buttons = NULL;
 	ui->cancel_button = NULL;
 	ui->keys = NULL;
 	ui->status = NULL;
