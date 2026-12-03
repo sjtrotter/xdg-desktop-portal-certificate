@@ -2,7 +2,7 @@
 certificate_log_args = ['-DG_LOG_DOMAIN="xdg-desktop-portal-certificate"']
 certificate_deps = [glib_dep, gobject_dep, gio_dep, gio_unix_dep, p11kit_dep, gnutls_dep]
 certificate_common_sources = files(
-  'core/identity.c', 'redact.c', 'tokens/discovery.c', 'tokens/filter.c',
+  'core/identity.c', 'display-text.c', 'redact.c', 'tokens/discovery.c', 'tokens/filter.c',
   'tokens/pkcs11-util.c', 'broker/mechanism.c',
 )
 certificate_core_sources = certificate_common_sources + files(
@@ -10,7 +10,7 @@ certificate_core_sources = certificate_common_sources + files(
   'core/chooser.c', 'core/context.c', 'core/acquire.c', 'core/sign.c',
   'core/ui.c', 'core/provider-bridge.c', 'core/dispatch-glib.c',
   'core/chooser-format.c', 'core/pin.c', 'core/pin-format.c',
-  'core/secret.c', 'core/session.c',
+  'core/secret.c', 'core/session.c', 'ui/legacy-pin-state.c',
 )
 core_map = files('core/xdp-certificate-core.map')
 certificate_sdk = shared_library(
@@ -57,6 +57,7 @@ if service_enabled
     sources: '../data/org.freedesktop.handler.portal.experimental.Certificate1.xml',
     interface_prefix: 'org.freedesktop.handler.portal.', namespace: 'XdpHandler',
   )
+  dialog_dbus_sources = impl_dbus_sources
   impl_dbus_sources += handler_dbus_sources
   certificate_adapter_sources = files('certificate-impl.c', 'request-impl.c', 'session-impl.c',
                                       'handler-impl.c', 'step-provider.c', 'sign-options.c')
@@ -103,17 +104,50 @@ if service_enabled
   # helpers stay private; only the typed xcc_* boundary crosses the DSO.
   certificate_helpers = static_library(
     'certificate-service-private',
-    certificate_common_sources + files('core/pin-format.c', 'ui/legacy-bridge.c', 'ui/legacy-helpers.c'),
+    certificate_common_sources + files('core/pin-format.c', 'ui/legacy-bridge.c', 'ui/legacy-helpers.c', 'ui/legacy-pin-state.c'),
     gnu_symbol_visibility: 'hidden', c_args: certificate_log_args,
     dependencies: certificate_deps, include_directories: config_inc, install: false,
   )
   certificate_backend = executable(
     'xdg-desktop-portal-certificate',
-    ['main.c'] + certificate_adapter_sources + impl_dbus_sources,
+    ['main.c', 'process.c'] + certificate_adapter_sources + impl_dbus_sources,
     c_args: certificate_log_args + ['-DXCC_SHARED_ADAPTER'],
     link_with: [certificate_service, certificate_helpers, certificate_sdk],
     dependencies: certificate_deps + certificate_ui_deps,
     include_directories: config_inc,
+    install: true, install_dir: libexecdir,
+  )
+  # Dialog implementation: no middleware or core worker sources/dependencies.
+  gtk_impl_deps = [glib_dep, gobject_dep, gio_dep, gio_unix_dep, gtk_dep, adw_dep]
+  if gtk_wayland_dep.found()
+    gtk_impl_deps += gtk_wayland_dep
+  endif
+  if gtk_x11_dep.found() and x11_dep.found()
+    gtk_impl_deps += [gtk_x11_dep, x11_dep]
+  endif
+  if gcr_dep.found()
+    # gcr's pkg-config exports middleware link flags unused by its prompt API.
+    gtk_impl_deps += [gcr_dep.partial_dependency(compile_args: true, includes: true),
+                     cc.find_library('gcr-4', dirs: gcr_dep.get_variable(pkgconfig: 'libdir'))]
+  endif
+  gtk_impl_sources = files('impl-gtk/dialog-impl.c', 'impl-gtk/view.c', 'impl-gtk/provider.c')
+  gtk_impl = static_library('certificate-gtk-impl', gtk_impl_sources + dialog_dbus_sources,
+    c_args: certificate_log_args, dependencies: gtk_impl_deps,
+    include_directories: config_inc, install: false,
+  )
+  gtk_impl_dep = declare_dependency(link_with: gtk_impl,
+    sources: impl_dbus_sources[1], dependencies: gtk_impl_deps,
+    include_directories: [config_inc, include_directories('.')],
+  )
+  gtk_dialogs = static_library('certificate-gtk-dialogs',
+    certificate_ui_sources + files('core/secret.c', 'core/pin-format.c', 'display-text.c', 'redact.c'),
+    c_args: certificate_log_args, dependencies: gtk_impl_deps,
+    include_directories: config_inc, install: false,
+  )
+  certificate_gtk = executable('xdg-desktop-portal-certificate-gtk',
+    files('impl-gtk/main.c', 'process.c'),
+    link_with: gtk_dialogs, dependencies: gtk_impl_dep,
+    c_args: certificate_log_args, include_directories: config_inc,
     install: true, install_dir: libexecdir,
   )
   subdir('module')

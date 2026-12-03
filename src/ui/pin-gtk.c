@@ -10,7 +10,7 @@
 
 #include "../certificate.h"
 #include "external-window.h"
-#include "../core/pin-internal.h"
+#include "pin-private.h"
 #include "pin-backends.h"
 
 typedef struct
@@ -26,6 +26,7 @@ typedef struct
 	GtkWidget* status;
 	GtkWidget* hint;
 	GtkWidget* spinner;
+	gboolean protected_path;
 } GtkPinPrompt;
 
 static void gtk_pin_free(gpointer data)
@@ -35,7 +36,7 @@ static void gtk_pin_free(gpointer data)
 
 static GtkPinPrompt* gtk_pin(PinPrompt* prompt)
 {
-	return prompt->impl_data;
+	return certificate_pin_prompt_get_data(prompt);
 }
 
 /* GTK's stub accessibility context has no announce vfunc; only the AT-SPI context supports announcements. */
@@ -121,7 +122,7 @@ static void on_unlock(GtkWidget* widget, gpointer user_data)
 	size_t length;
 	uint8_t* data;
 
-	if (prompt->busy || prompt->finished || prompt->login_in_flight)
+	if (certificate_pin_prompt_waiting(prompt) || certificate_pin_prompt_finished(prompt))
 		return;
 
 	/* GTK may make intermediate PIN copies; locked core storage guarantees are documented in docs/SECURITY.md. */
@@ -147,7 +148,7 @@ static void on_protected_confirm(GtkWidget* widget, gpointer user_data)
 {
 	PinPrompt* prompt = user_data;
 
-	if (prompt->busy || prompt->finished || prompt->login_in_flight)
+	if (certificate_pin_prompt_waiting(prompt) || certificate_pin_prompt_finished(prompt))
 		return;
 
 	certificate_pin_prompt_warning_reply(prompt, TRUE);
@@ -211,8 +212,8 @@ static void gtk_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinView
 	gboolean protected_path = view->protected_path;
 
 	ui->prompt = prompt;
-	prompt->impl_data = ui;
-	prompt->impl_data_free = gtk_pin_free;
+	ui->protected_path = view->protected_path;
+	certificate_pin_prompt_set_data(prompt, ui, gtk_pin_free);
 
 	window = adw_window_new();
 	ui->window = GTK_WINDOW(window);
@@ -231,7 +232,7 @@ static void gtk_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinView
 	gtk_widget_set_margin_end(content, 18);
 
 	{
-		GtkWidget* heading = gtk_label_new(certificate_pin_prompt_heading(prompt));
+		GtkWidget* heading = gtk_label_new(certificate_pin_prompt_heading(view));
 
 		gtk_label_set_wrap(GTK_LABEL(heading), TRUE);
 		gtk_label_set_xalign(GTK_LABEL(heading), 0.0f);
@@ -241,13 +242,13 @@ static void gtk_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinView
 
 	/* Restate the caller and purpose; sanitize desktop and token metadata before display. */
 	{
-		g_autofree char* caller = certificate_display_text(prompt->caller_display,
+		g_autofree char* caller = certificate_display_text(view->caller_display,
 		                                                   CERTIFICATE_DISPLAY_MAX_APP_NAME, NULL);
-		g_autofree char* purpose = certificate_display_text(prompt->purpose_display,
+		g_autofree char* purpose = certificate_display_text(view->purpose_display,
 		                                                    CERTIFICATE_DISPLAY_MAX_PURPOSE, NULL);
 		g_autofree char* label = certificate_display_text(
-		    prompt->token->label, CERTIFICATE_DISPLAY_MAX_TOKEN_LABEL, "Unnamed token");
-		g_autofree char* reader = certificate_display_text(prompt->token->reader_name,
+		    view->token_label, CERTIFICATE_DISPLAY_MAX_TOKEN_LABEL, "Unnamed token");
+		g_autofree char* reader = certificate_display_text(view->reader,
 		                                                   CERTIFICATE_DISPLAY_MAX_READER, NULL);
 
 		if (caller != NULL)
@@ -340,7 +341,7 @@ static void gtk_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinView
 	g_signal_connect_after(window, "map", G_CALLBACK(announce_retry_hint), prompt);
 
 	gtk_pin_busy(prompt, view->busy);
-	certificate_external_window_present(GTK_WINDOW(window), prompt->parent_window, NULL);
+	certificate_external_window_present(GTK_WINDOW(window), view->parent_window, NULL);
 
 	if (ui->entry != NULL)
 	{
@@ -393,10 +394,10 @@ static void gtk_pin_warning(gpointer user_data, PinPrompt* prompt, const char* m
 	GtkPinPrompt* ui = gtk_pin(prompt);
 
 	/* The retry hint already states the lock; the protected-path status gives only the action. */
-	set_status(prompt, prompt->protected_path ? "Continue to enter the PIN on the reader, or Cancel."
-	                                          : message,
+	set_status(prompt, ui->protected_path ? "Continue to enter the PIN on the reader, or Cancel."
+	                                    : message,
 	           FALSE);
-	if (prompt->protected_path)
+	if (ui->protected_path)
 		gtk_widget_grab_focus(ui->cancel_button);
 }
 

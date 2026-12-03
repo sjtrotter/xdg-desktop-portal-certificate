@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include "../core/pin-internal.h"
+
+gpointer certificate_pin_prompt_get_data(PinPrompt* prompt)
+{
+	return prompt->impl_data;
+}
+void certificate_pin_prompt_set_data(PinPrompt* prompt, gpointer data, GDestroyNotify destroy)
+{
+	prompt->impl_data = data;
+	prompt->impl_data_free = destroy;
+}
+gboolean certificate_pin_prompt_finished(PinPrompt* prompt)
+{
+	return prompt->finished;
+}
+gboolean certificate_pin_prompt_waiting(PinPrompt* prompt)
+{
+	return prompt->busy || prompt->login_in_flight;
+}

@@ -374,3 +374,27 @@ exe = executable('test-sdk-stride', 'test-sdk-stride.c',
 test('sdk-stride', exe, suite: 'sdk')
 
 test('tools', python, args: files('test-tools.py'), env: test_env)
+
+if service_enabled
+  exe = executable('test-impl-service-version', 'test-impl-service-version.c',
+    dependencies: certificate_core_dep, c_args: certificate_log_args, install: false,
+  )
+  test('impl-service-version', exe, protocol: 'tap', env: test_env, timeout: 30)
+  exe = executable('test-impl-gtk-dbus',
+    ['test-impl-gtk-dbus.c', 'fake-chooser-provider.c'],
+    link_with: gtk_dialogs, dependencies: gtk_impl_dep,
+    link_args: ['-Wl,--wrap=g_bus_watch_name_on_connection',
+                '-Wl,--wrap=g_dbus_connection_call_sync'],
+    c_args: certificate_log_args, install: false,
+  )
+  gtk_dbus_test = exe
+  test('impl-gtk-dbus', exe, protocol: 'tap', env: test_env, timeout: 120)
+  test('impl-gtk-binary', python,
+    args: [files('test-impl-gtk-binary.py'), meson.project_build_root()],
+    timeout: 60, is_parallel: false,
+  )
+  test('impl-gtk-smoke', python,
+    args: [files('test-impl-gtk-smoke.py'), files('../tools/impl-driver.py'), certificate_gtk, gtk_dbus_test],
+    env: test_env, timeout: 60,
+  )
+endif

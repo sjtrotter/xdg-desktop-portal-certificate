@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "context-private.h"
 #include "ui-routing.h"
+#include "pin.h"
 #include "dispatch-glib.h"
 #include "../redact.h"
 #include "../broker/operations.h"

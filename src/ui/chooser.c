@@ -521,6 +521,14 @@ static void gtk_chooser_close(gpointer user_data, XccUiId id)
 		g_clear_pointer(&choosers, g_hash_table_unref);
 }
 
+static void gtk_chooser_present(gpointer user_data, XccUiId id, const char* parent,
+                                const char* activation)
+{
+	Chooser* chooser = g_hash_table_lookup(choosers, &id);
+
+	certificate_external_window_present(chooser->window, parent, activation);
+}
+
 const CertificateChooserProvider* certificate_chooser_provider_gtk(void)
 {
 	static const CertificateChooserProvider provider = {
@@ -529,6 +537,7 @@ const CertificateChooserProvider* certificate_chooser_provider_gtk(void)
 		.chooser_show = gtk_chooser_show,
 		.chooser_update = gtk_chooser_update,
 		.close = gtk_chooser_close,
+		.present = gtk_chooser_present,
 	};
 
 	return &provider;

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.certificate.gtk
+Interfaces=org.freedesktop.impl.portal.experimental.Certificate1;

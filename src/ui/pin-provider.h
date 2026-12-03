@@ -7,10 +7,23 @@
 #define CERTIFICATE_UI_PIN_PROVIDER_H
 
 #include "../core/ui.h"
-#include "../core/pin.h"
+#include <gio/gio.h>
 #include "../core/secret.h"
 
 G_BEGIN_DECLS
+
+typedef enum
+{
+	CERTIFICATE_PIN_OK,
+	CERTIFICATE_PIN_INCORRECT,
+	CERTIFICATE_PIN_LOCKED,
+	CERTIFICATE_PIN_CANCELLED,
+	CERTIFICATE_PIN_DEVICE_ERROR,
+	CERTIFICATE_PIN_TOKEN_REMOVED,
+	CERTIFICATE_PIN_NO_DISPLAY,
+	/** A timed-out C_Login may still spend an attempt or succeed; late success is abandoned. */
+	CERTIFICATE_PIN_TIMED_OUT
+} CertificatePinOutcome;
 
 typedef struct _PinPrompt PinPrompt;
 
@@ -46,6 +59,9 @@ void certificate_pin_prompt_answer(PinPrompt* prompt, CertificatePinOutcome outc
 /* Asynchronous provider callbacks retain the handle until they return. */
 PinPrompt* certificate_pin_prompt_ref(PinPrompt* prompt);
 void certificate_pin_prompt_unref(PinPrompt* prompt);
+
+void certificate_ui_set_has_display(gboolean has_display);
+gboolean certificate_ui_has_display(void);
 
 G_END_DECLS
 

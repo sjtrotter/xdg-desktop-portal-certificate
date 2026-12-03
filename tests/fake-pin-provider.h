@@ -5,6 +5,7 @@
 #define CERTIFICATE_TEST_FAKE_PIN_PROVIDER_H
 
 #include "ui/pin-provider.h"
+#include "core/pin.h"
 
 typedef struct
 {
