@@ -9,10 +9,41 @@ path `/org/freedesktop/portal/desktop`. The frontend needs a configured backend 
 ## XML ownership
 
 [`data/org.freedesktop.impl.portal.experimental.Certificate1.xml`](../data/org.freedesktop.impl.portal.experimental.Certificate1.xml)
-tracks that file on
-[experimental/certificate](https://github.com/sjtrotter/xdg-desktop-portal/tree/experimental/certificate),
-apart from its provenance comment. Update the interface in the frontend branch and copy it here.
-The declared interface must match `data/certificate.portal`.
+contains the transition from the version 1 card backend to the version 2 dialog impl.
+The version 1 methods and signatures remain unchanged. Dialog views reference the key
+lists in the handler XML. The frontend does not use version 2 yet; it will choose the
+path by the impl's `version` property.
+
+`xdg-desktop-portal-certificate-gtk` owns
+`org.freedesktop.impl.portal.desktop.certificate.gtk` at the same object path.
+It serves `ChooseCertificate`, `UpdateChooser`, `UpdateDialog`, `CloseDialog` and
+`GetCapabilities`. `RequestPin`, `ShowPinPad` and `ConfirmFinalTry` have their final
+signatures but return response 2 with `reason=unsupported` for now. A live chooser
+cannot be reused for a PIN method (`invalid_request`). The generated skeleton answers
+unserved methods with `org.freedesktop.DBus.Error.UnknownMethod`.
+
+Every served method, including Request.Close, rejects cached owner mismatches and
+confirms acceptance with a fresh GetNameOwner. Any frontend owner change closes all
+windows and answers pending calls with response 2, `reason=frontend_gone`, addressed
+to the original unique sender. A dialog key retains its window after a successful
+choice; its Request exists only while a call is pending.
+
+The GTK executable links the existing chooser, GTK PIN and optional Gcr system PIN
+providers through its own backing, with no card state or core workers. Only the
+secret-storage and display-formatting leaves are reused from the core. PIN methods
+return unsupported before creating any PIN handles. Hardening and colour
+scheme handling are shared with the service.
+
+The installed-binary test checks the executable's direct ELF dependencies and worker
+symbols. A ban on transitive dependencies cannot be met by the required GTK/Gcr stack:
+on this host GTK4 links libcups, which links GnuTLS, and Gcr also links GnuTLS and
+p11-kit. These libraries do not supply card state to the dialog implementation.
+
+For manual testing, run `tools/impl-driver.py --expired --fallback-subject` on a display.
+`--update-after MS` and `--close-after MS` exercise updates and closure. `--smoke`
+updates and closes automatically. The `impl-gtk-smoke` test starts the Xvfb executable
+named by `XVFB`; it skips when that variable is absent. `impl-gtk-binary` installs into
+a temporary directory and inspects direct ELF dependencies and symbols.
 
 Released backends normally read impl XML from xdg-desktop-portal's pkg-config interfaces
 directory, as `xdg-desktop-portal-gtk/data/meson.build` does. This tracking copy is needed
@@ -28,7 +59,7 @@ The backend exports `org.freedesktop.impl.portal.Request` at `handle` during an 
 it has `Close()` and no `Response` signal. The public Request sends the terminal response.
 Compare [Usb.AcquireDevices](https://github.com/flatpak/xdg-desktop-portal/blob/main/data/org.freedesktop.impl.portal.Usb.xml).
 
-Every impl call receives `app_id`; the backend never derives it from the bus peer or `/proc`,
+Version 1 operation calls receive `app_id`; the backend never derives it from the bus peer or `/proc`,
 which would identify the frontend. Long-lived state uses an
 `org.freedesktop.impl.portal.Session` with `Close()` and `Closed` at the supplied path.
 Backend registration uses `.portal` files and `portals.conf`:

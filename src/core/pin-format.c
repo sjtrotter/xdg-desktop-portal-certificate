@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-#include "pin-internal.h"
+#include "../ui/pin-private.h"
 
 /* PKCS#11 exposes retry-state flags without a portable remaining-attempt count. */
 const char* certificate_pin_prompt_retry_hint(const XccPinView* view)
@@ -20,9 +20,9 @@ const char* certificate_pin_prompt_final_try_warning(void)
 		   "or Cancel.";
 }
 
-const char* certificate_pin_prompt_heading(const PinPrompt* prompt)
+const char* certificate_pin_prompt_heading(const XccPinView* view)
 {
-	return prompt->protected_path ? "Enter your PIN on the reader"
+	return view->protected_path ? "Enter your PIN on the reader"
 								  : "Enter your PIN to unlock this token";
 }
 

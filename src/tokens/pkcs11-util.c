@@ -9,11 +9,10 @@
 #include <string.h>
 
 #include "../redact.h"
+#include "../limits.h"
 
 /* Bound allocations because attribute lengths are supplied by the module. */
 #define CERTIFICATE_PKCS11_ATTRIBUTE_MAX (64 * 1024)
-/* Allow thousands of objects while bounding memory and non-empty search calls. */
-#define CERTIFICATE_PKCS11_OBJECT_MAX 16384
 
 G_DEFINE_QUARK(certificate-pkcs11-error, certificate_pkcs11_error)
 

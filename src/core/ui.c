@@ -296,7 +296,8 @@ void xcc_ui_install(XccContext* c)
 										  c,
 										  chooser_show,
 										  chooser_update,
-										  chooser_close};
+										  chooser_close,
+										  NULL};
 	CertificatePinProvider pin = {"dispatch", (c->ui.capabilities & XCC_UI_PIN_NEEDS_DISPLAY) != 0,
 								  c,		  pin_show,
 								  pin_update, warning,

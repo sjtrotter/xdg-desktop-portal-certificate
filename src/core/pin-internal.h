@@ -8,7 +8,8 @@
 
 #include <glib.h>
 
-#include "../ui/pin-provider.h"
+#include "pin.h"
+#include "../ui/pin-private.h"
 
 G_BEGIN_DECLS
 
@@ -73,14 +74,6 @@ struct _PinPrompt
 	gboolean protected_path_confirmed;
 	gboolean warning_pending;
 };
-
-/** Reports standard PIN state flags without inventing a remaining-attempt count. */
-const char* certificate_pin_prompt_retry_hint(const XccPinView* view);
-
-const char* certificate_pin_prompt_final_try_warning(void);
-
-const char* certificate_pin_prompt_heading(const PinPrompt* prompt);
-const char* certificate_pin_prompt_protected_note(void);
 
 G_END_DECLS
 

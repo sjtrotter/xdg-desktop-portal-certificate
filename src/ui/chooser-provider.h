@@ -22,6 +22,8 @@ typedef struct
 	void (*chooser_show)(gpointer user_data, XccUiId id, const XccChooserView* view);
 	void (*chooser_update)(gpointer user_data, XccUiId id, const XccChooserView* view);
 	void (*close)(gpointer user_data, XccUiId id);
+	/* Re-present a persistent dialog for a new call; optional for legacy providers. */
+	void (*present)(gpointer user_data, XccUiId id, const char* parent, const char* activation);
 } CertificateChooserProvider;
 
 /* Main thread only; copied per interaction; user_data must outlive active interactions. */

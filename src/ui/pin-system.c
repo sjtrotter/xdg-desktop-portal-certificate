@@ -14,7 +14,7 @@
 
 #include "../certificate.h"
 #include "../redact.h"
-#include "../core/pin-internal.h"
+#include "pin-private.h"
 #include "pin-backends.h"
 
 /* The prompter name is fixed because changing it redirects PIN input. */
@@ -43,6 +43,7 @@ typedef struct
 
 	XccPinView view; /* Snapshot retained while system prompt open is pending. */
 	char* status;
+	GPtrArray* text;
 } SystemPinPrompt;
 
 /* Close the prompt to cancel; gcr 4.4 can complete cancellable rounds twice. */
@@ -64,7 +65,7 @@ static gboolean round_claim(GAsyncResult* result)
 
 static SystemPinPrompt* system_pin(PinPrompt* prompt)
 {
-	return prompt->impl_data;
+	return certificate_pin_prompt_get_data(prompt);
 }
 
 static void system_pin_free(gpointer data)
@@ -79,6 +80,7 @@ static void system_pin_free(gpointer data)
 
 	g_clear_object(&ui->gcr);
 	g_free(ui->status);
+	g_ptr_array_unref(ui->text);
 	g_free(ui);
 }
 
@@ -87,13 +89,29 @@ static void save_view(SystemPinPrompt* ui, const XccPinView* view)
 	g_free(ui->status);
 	ui->status = g_strdup(view->status);
 	/* Retain only presentation state; the incoming view's strings are borrowed. */
-	ui->view = (XccPinView){
-		.busy = view->busy,
-		.count_low = view->count_low,
-		.final_try = view->final_try,
-		.locked = view->locked,
-		.status = ui->status,
-	};
+	ui->view.busy = view->busy;
+	ui->view.count_low = view->count_low;
+	ui->view.final_try = view->final_try;
+	ui->view.locked = view->locked;
+	ui->view.status = ui->status;
+}
+
+/* Initial identity text is retained until the prompt closes. */
+static void save_text(SystemPinPrompt* ui, const XccPinView* view)
+{
+	ui->view.struct_size = sizeof(ui->view);
+	ui->view.abi_version = view->abi_version;
+	ui->view.protected_path = view->protected_path;
+	ui->text = g_ptr_array_new_with_free_func(g_free);
+#define COPY(field) \
+	ui->view.field = g_strdup(view->field); \
+	g_ptr_array_add(ui->text, (gpointer) ui->view.field)
+	COPY(token_label);
+	COPY(reader);
+	COPY(caller_display);
+	COPY(purpose_display);
+	COPY(parent_window);
+#undef COPY
 }
 
 gboolean certificate_pin_provider_system_available(void)
@@ -172,19 +190,19 @@ static void set_prompt_warning(PinPrompt* prompt)
 static void set_prompt_text(PinPrompt* prompt)
 {
 	SystemPinPrompt* ui = system_pin(prompt);
-	g_autofree char* caller = certificate_display_text(prompt->caller_display,
+	g_autofree char* caller = certificate_display_text(ui->view.caller_display,
 	                                                   CERTIFICATE_DISPLAY_MAX_APP_NAME, NULL);
-	g_autofree char* purpose = certificate_display_text(prompt->purpose_display,
+	g_autofree char* purpose = certificate_display_text(ui->view.purpose_display,
 	                                                    CERTIFICATE_DISPLAY_MAX_PURPOSE, NULL);
 	g_autofree char* label = certificate_display_text(
-	    prompt->token->label, CERTIFICATE_DISPLAY_MAX_TOKEN_LABEL, "Unnamed token");
-	g_autofree char* reader = certificate_display_text(prompt->token->reader_name,
+	    ui->view.token_label, CERTIFICATE_DISPLAY_MAX_TOKEN_LABEL, "Unnamed token");
+	g_autofree char* reader = certificate_display_text(ui->view.reader,
 	                                                   CERTIFICATE_DISPLAY_MAX_READER, NULL);
-	g_autofree char* window = caller_window_handle(prompt->parent_window);
+	g_autofree char* window = caller_window_handle(ui->view.parent_window);
 	g_autoptr(GString) description = g_string_new(NULL);
 
 	gcr_prompt_set_title(ui->gcr, "Unlock Security Token");
-	gcr_prompt_set_message(ui->gcr, certificate_pin_prompt_heading(prompt));
+	gcr_prompt_set_message(ui->gcr, certificate_pin_prompt_heading(&ui->view));
 
 	if (caller != NULL)
 		g_string_append_printf(description, "Application: %s\n", caller);
@@ -193,7 +211,7 @@ static void set_prompt_text(PinPrompt* prompt)
 	g_string_append_printf(description, "Token: %s\n", label);
 	if (reader != NULL)
 		g_string_append_printf(description, "Reader: %s\n", reader);
-	if (prompt->protected_path)
+	if (ui->view.protected_path)
 		g_string_append_printf(description, "\n%s", certificate_pin_prompt_protected_note());
 
 	gcr_prompt_set_description(ui->gcr, description->str);
@@ -220,7 +238,7 @@ static void handle_confirmed(PinPrompt* prompt, GObject* source, GAsyncResult* r
 	ui->passive_confirm = FALSE;
 	reply = gcr_prompt_confirm_finish(GCR_PROMPT(source), result, &error);
 
-	if (prompt->finished)
+	if (certificate_pin_prompt_finished(prompt))
 		return;
 
 	if (error != NULL)
@@ -270,7 +288,7 @@ static void handle_password(PinPrompt* prompt, GObject* source, GAsyncResult* re
 	/* GcrPrompt owns secure password storage until its next call; copy only into the core's locked page. */
 	password = gcr_prompt_password_finish(GCR_PROMPT(source), result, &error);
 
-	if (prompt->finished)
+	if (certificate_pin_prompt_finished(prompt))
 		return;
 
 	if (password == NULL)
@@ -324,8 +342,8 @@ static void ask_for_password(PinPrompt* prompt)
 {
 	SystemPinPrompt* ui = system_pin(prompt);
 
-	if (ui->gcr == NULL || ui->closed || ui->password_pending || prompt->finished || ui->view.busy ||
-	    ui->view.locked || prompt->busy || prompt->login_in_flight)
+	if (ui->gcr == NULL || ui->closed || ui->password_pending || certificate_pin_prompt_finished(prompt) ||
+	    ui->view.busy || ui->view.locked || certificate_pin_prompt_waiting(prompt))
 		return;
 
 	ui->password_pending = TRUE;
@@ -340,7 +358,7 @@ static gboolean settle_dismissal(gpointer user_data)
 
 	ui->dismiss_idle = 0;
 
-	if (prompt->finished)
+	if (certificate_pin_prompt_finished(prompt))
 		return G_SOURCE_REMOVE;
 
 	g_message("pin-prompt-dismissed detail=system-prompter");
@@ -359,7 +377,7 @@ static void on_gcr_prompt_close(GcrPrompt* gcr, gpointer user_data)
 
 	ui->closed = TRUE;
 
-	if (prompt->finished || ui->dismiss_idle != 0)
+	if (certificate_pin_prompt_finished(prompt) || ui->dismiss_idle != 0)
 		return;
 
 	ui->dismiss_idle = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, settle_dismissal,
@@ -377,7 +395,7 @@ static void handle_prompt_opened(PinPrompt* prompt, GAsyncResult* result)
 	ui->gcr = gcr_system_prompt_open_finish(result, &error);
 
 	/* If settlement precedes open completion, close the newly opened dialog. */
-	if (prompt->finished)
+	if (certificate_pin_prompt_finished(prompt))
 	{
 		system_pin_release(prompt);
 		return;
@@ -400,7 +418,7 @@ static void handle_prompt_opened(PinPrompt* prompt, GAsyncResult* result)
 	set_prompt_text(prompt);
 
 	/* Protected authentication shows no password field and still requires confirmation on FINAL_TRY. */
-	if (prompt->protected_path)
+	if (ui->view.protected_path)
 	{
 		if (!ui->view.final_try)
 		{
@@ -435,9 +453,9 @@ static void system_pin_show(gpointer user_data, PinPrompt* prompt, const XccPinV
 	SystemPinPrompt* ui = g_new0(SystemPinPrompt, 1);
 
 	ui->prompt = prompt;
+	save_text(ui, view);
 	save_view(ui, view);
-	prompt->impl_data = ui;
-	prompt->impl_data_free = system_pin_free;
+	certificate_pin_prompt_set_data(prompt, ui, system_pin_free);
 
 	gcr_system_prompt_open_for_prompter_async(SYSTEM_PROMPTER_NAME,
 	                                          SYSTEM_PROMPT_OPEN_TIMEOUT_SECONDS, NULL,

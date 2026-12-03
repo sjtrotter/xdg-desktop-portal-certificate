@@ -102,7 +102,7 @@ subdir('tests')
 
 if service_enabled
   install_data(
-    'tools/certificate-e2e.py',
+    ['tools/certificate-e2e.py', 'tools/impl-driver.py'],
     install_dir: get_option('datadir') / 'xdg-desktop-portal-certificate',
     install_mode: 'rwxr-xr-x',
   )

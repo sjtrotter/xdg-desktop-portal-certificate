@@ -10,23 +10,11 @@
 #include <glib.h>
 
 #include "../tokens/discovery.h"
+#include "../ui/pin-provider.h"
 
 G_BEGIN_DECLS
 
 /** PIN trust, buffer and interaction guarantees are documented in docs/SECURITY.md. */
-
-typedef enum
-{
-	CERTIFICATE_PIN_OK,
-	CERTIFICATE_PIN_INCORRECT,
-	CERTIFICATE_PIN_LOCKED,
-	CERTIFICATE_PIN_CANCELLED,
-	CERTIFICATE_PIN_DEVICE_ERROR,
-	CERTIFICATE_PIN_TOKEN_REMOVED,
-	CERTIFICATE_PIN_NO_DISPLAY,
-	/** A timed-out C_Login may still spend an attempt or succeed; late success is abandoned. */
-	CERTIFICATE_PIN_TIMED_OUT
-} CertificatePinOutcome;
 
 /** Worker-only login borrows the PIN or protected-path NULL; cancellation cannot withdraw the submitted attempt. */
 typedef gboolean (*CertificatePinLoginFunc)(const char* pin, gpointer user_data, GError** error);

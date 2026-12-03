@@ -27,3 +27,14 @@ configure_file(
   install: true,
   install_dir: dbus_service_dir,
 )
+
+configure_file(
+  input: 'certificate-gtk.portal.in', output: 'certificate-gtk.portal',
+  copy: true, install: true, install_dir: portal_dir,
+)
+configure_file(
+  input: 'org.freedesktop.impl.portal.desktop.certificate.gtk.service.in',
+  output: 'org.freedesktop.impl.portal.desktop.certificate.gtk.service',
+  configuration: {'libexecdir': libexecdir},
+  install: true, install_dir: dbus_service_dir,
+)
