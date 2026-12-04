@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "../redact.h"
-#include "../limits.h"
+#include "../object-limits.h"
 
 /* Bound allocations because attribute lengths are supplied by the module. */
 #define CERTIFICATE_PKCS11_ATTRIBUTE_MAX (64 * 1024)

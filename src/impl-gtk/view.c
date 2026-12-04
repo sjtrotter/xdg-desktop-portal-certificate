@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "view.h"
 #include "../certificate.h"
-#include "../limits.h"
+#include "../object-limits.h"
 
 /* Zero caps identify routing fields, which are never displayed. */
 typedef struct
