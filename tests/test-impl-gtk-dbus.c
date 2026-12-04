@@ -17,7 +17,7 @@
 #include "impl-gtk/dialog-impl.h"
 #include "impl-gtk/view.h"
 #include "certificate.h"
-#include "limits.h"
+#include "object-limits.h"
 #include "fake-chooser-provider.h"
 #include "ui/chooser.h"
 #include "ui/pin-provider.h"

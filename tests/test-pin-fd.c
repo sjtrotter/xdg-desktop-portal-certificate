@@ -135,10 +135,10 @@ static void partial(gconstpointer data)
 	xcc_secret_free(secret);
 	close(fd);
 }
-static void fallback(void)
+static void fallback(gconstpointer data)
 {
 	pin_fd_faults_reset();
-	pin_fd_backend = PIN_FD_DENIED_SECRET;
+	pin_fd_backend = GPOINTER_TO_INT(data);
 	int fd = certificate_pin_fd_new(input(4));
 	g_assert_cmpint(fd, >=, 0);
 	g_assert_cmpint(fcntl(fd, F_GET_SEALS), >=, 0);
@@ -170,7 +170,10 @@ int main(int argc, char** argv)
 	g_test_add_data_func("/pin-fd/511", GUINT_TO_POINTER(511), roundtrip);
 	g_test_add_func("/pin-fd/secretmem", secretmem);
 	g_test_add_func("/pin-fd/invalid", invalid);
-	g_test_add_func("/pin-fd/eperm-fallback", fallback);
+	g_test_add_data_func("/pin-fd/eperm-fallback", GINT_TO_POINTER(PIN_FD_DENIED_SECRET), fallback);
+	/* SELinux denies secretmem to some domains, for example container_t. */
+	g_test_add_data_func("/pin-fd/eacces-fallback",
+		GINT_TO_POINTER(PIN_FD_LSM_DENIED_SECRET), fallback);
 	g_test_add_data_func("/pin-fd/create-failure", GINT_TO_POINTER(PIN_FD_CREATE_FAIL), failure);
 	g_test_add_data_func("/pin-fd/truncate-failure",
 		GINT_TO_POINTER(PIN_FD_TRUNCATE_FAIL), failure);

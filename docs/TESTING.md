@@ -249,6 +249,35 @@ A private bus can activate `/usr/libexec/gcr-prompter` from system service direc
 `auto` would depend on the machine. With gcr-4 on a live bus, `auto` selects an owned or
 activatable system prompter. Prompt options survive script re-execution.
 
+### Handler path smoke tests
+
+`tools/handler-smoke.sh` runs the rework's handler path: the frontend calls this service's
+handler interface and the standalone GTK dialog impl, `xdg-desktop-portal-certificate-gtk`.
+It needs a frontend built from the fork's `rework/frontend-handler` branch; an older frontend
+uses the impl path and never reaches the handler.
+
+```console
+$ tools/handler-smoke.sh                          # choose, type the PIN, sign
+$ tools/handler-smoke.sh -- --key-algorithm EC    # ECDSA
+$ tools/handler-smoke.sh --wrong-pin              # one incorrect PIN, then the right one
+$ tools/handler-smoke.sh --cancel-chooser
+$ tools/handler-smoke.sh --cancel-pin
+```
+
+`tools/ci-integration.sh` builds libdex, the frontend fork and this repository from scratch,
+then runs this repository's suite, the frontend's Certificate suites, and both smoke scripts.
+The Integration workflow runs it in a Fedora 44 container. To run it the same way locally,
+from a copy of the tree without `build/`:
+
+```console
+$ podman run --rm -v "$PWD:/src:Z" -w /src fedora:44 tools/ci-integration.sh --install-deps
+$ podman unshare chown -R 0:0 .     # hand the copy back to you afterwards
+```
+
+As root, the script installs packages, then builds and tests as an unprivileged `ci` user,
+because `test-module-portal`'s per-user p11-kit configuration case fails as root. Rootless
+podman maps that user to a subordinate UID, so the copy ends up owned by it.
+
 ### KDE and GNOME backend smoke tests
 
 Build KDE with `-DBUILD_CERTIFICATE_PORTAL=ON`. In the test container, set the

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-FileCopyrightText: 2026 Stephen J. Trotter <stephen.j.trotter@gmail.com>
+# Builds the frontend fork against this service and runs both projects'
+# Certificate tests plus the private-bus smokes; see tools/ci-integration.sh.
+
+name: Integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: Frontend fork branch or commit
+        default: rework/frontend-handler
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: registry.fedoraproject.org/fedora:44
+    env:
+      FRONTEND_REF: ${{ inputs.frontend_ref || 'rework/frontend-handler' }}
+      XDP_TEST_IN_CI: 1
+    steps:
+      - name: Install git
+        run: dnf install -y -q git
+
+      - uses: actions/checkout@v4
+
+      - name: Build and test
+        run: tools/ci-integration.sh --install-deps
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-logs
+          path: |
+            build/meson-logs/
+            _ci/xdg-desktop-portal/build/meson-logs/
+            /tmp/xdp-certificate-*/

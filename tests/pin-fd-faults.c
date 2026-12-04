@@ -60,7 +60,9 @@ long __wrap_syscall(long number, ...)
 		tracked = __real_memfd_create("test-secretmem", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	else
 	{
-		errno = pin_fd_backend == PIN_FD_DENIED_SECRET ? EPERM : ENOSYS;
+		errno = pin_fd_backend == PIN_FD_DENIED_SECRET       ? EPERM
+		        : pin_fd_backend == PIN_FD_LSM_DENIED_SECRET ? EACCES
+		                                                     : ENOSYS;
 		return -1;
 	}
 	pin_fd_creates++;

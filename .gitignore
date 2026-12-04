@@ -1,5 +1,7 @@
 # Meson / Ninja
 /build/
+# tools/ci-integration.sh checkouts and prefix
+/_ci/
 /build-*/
 /subprojects/*/
 !/subprojects/*.wrap
