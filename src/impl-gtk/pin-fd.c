@@ -33,8 +33,7 @@ int certificate_pin_fd_new(XccSecret* secret)
 			goto fail;
 		return fd;
 	}
-	if (errno != ENOSYS && errno != EPERM)
-		goto fail;
+	/* Unavailable or denied (ENOSYS, EPERM, or an LSM's EACCES): use a sealed memfd. */
 #endif
 	fd = memfd_create("certificate-pin", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (fd < 0)
