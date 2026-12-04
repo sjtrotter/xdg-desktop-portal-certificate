@@ -72,11 +72,11 @@ export LD_LIBRARY_PATH="$PREFIX/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 step "libdex $LIBDEX_REF"
 fetch "$LIBDEX_URL" "$LIBDEX_REF" "$WORK/libdex"
-if [ ! -f "$PREFIX/lib64/pkgconfig/libdex-1.pc" ]; then
-	meson setup "$WORK/libdex/build" "$WORK/libdex" --prefix="$PREFIX" -Dgdbus=enabled \
+[ -f "$WORK/libdex/build/build.ninja" ] ||
+	meson setup --wipe "$WORK/libdex/build" "$WORK/libdex" --prefix="$PREFIX" -Dgdbus=enabled \
 		-Dintrospection=disabled -Ddocs=false -Dexamples=false -Dtests=false -Dvapi=false
-	meson install -C "$WORK/libdex/build"
-fi
+# Install every run so a changed LIBDEX_REF replaces the previous install.
+meson install -C "$WORK/libdex/build"
 
 step "frontend $FRONTEND_REF"
 fetch "$FRONTEND_URL" "$FRONTEND_REF" "$WORK/xdg-desktop-portal"
